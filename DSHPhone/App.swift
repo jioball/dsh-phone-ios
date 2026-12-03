@@ -569,7 +569,7 @@ struct WebView: UIViewRepresentable {
             hideOffline()
             didAutoRetry = false
             startWebHeartbeat()
-            webView.evaluateJavaScript("window.__phoneHasPlayAudio = true;", completionHandler: nil)
+            webView.evaluateJavaScript("window.__phoneHasPlayAudio = true; window.__phoneHasAudioQueue = true;", completionHandler: nil)
             /* report the installed IPA so the phone can announce a newer build */
             let info = Bundle.main.infoDictionary ?? [:]
             let version = info["CFBundleShortVersionString"] as? String ?? "0"
