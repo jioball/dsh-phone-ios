@@ -15,6 +15,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
         run: brew install xcodegen
+      - name: Stamp version from the run number
+        run: |
+          # project.yml hardcodes CFBundleVersion, so every build reported the same number
+          sed -i '' 's/CFBundleVersion: "40"/CFBundleVersion: "${{ github.run_number }}"/' project.yml
       - name: Generate project
         run: xcodegen generate
       - name: Build unsigned app
