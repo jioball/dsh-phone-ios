@@ -181,6 +181,12 @@ struct WebView: UIViewRepresentable {
         weak var web: WKWebView?
         let synthesizer = AVSpeechSynthesizer()
         var audioPlayer: AVAudioPlayer?
+        /* sequential playback for streamed TTS chunks: the webview appends as it receives them */
+        var audioQueue: [Data] = []
+        var audioQueueActive = false
+        var audioQueueEnded = true
+        var audioQueueDuck = false
+        var audioQueueTitle = "Assistant message"
         var audioRecorder: AVAudioRecorder?
         var recordingURL: URL?
         var recordingCancelled = false
@@ -676,11 +682,26 @@ struct WebView: UIViewRepresentable {
                     postJS("window.__phoneTtsState && window.__phoneTtsState('start')")
                 }
             case "stopAudio":
+                audioQueue.removeAll()
+                audioQueueActive = false
+                audioQueueEnded = true
                 audioPlayer?.stop()
                 stopNowPlayingTimer()
                 refreshNowPlayingElapsed()
                 deactivateAudioSession()
                 postJS("window.__phoneTtsState && window.__phoneTtsState('end')")
+            case "queueAudio":
+                /* streamed chunks: append and start playing immediately if idle */
+                if let b64 = body["data"] as? String, let data = Data(base64Encoded: b64) {
+                    audioQueue.append(data)
+                    audioQueueEnded = false
+                    audioQueueDuck = body["duck"] as? Bool ?? audioQueueDuck
+                    if let t = body["title"] as? String, !t.isEmpty { audioQueueTitle = t }
+                    if audioPlayer?.isPlaying != true { playNextQueuedAudio() }
+                }
+            case "queueAudioEnd":
+                audioQueueEnded = true
+                if audioPlayer?.isPlaying != true && audioQueue.isEmpty { finishAudioQueue() }
             case "startRec":
                 /* native voice recording: inherits the process's mic grant, so
                    no per-session prompt (webview getUserMedia prompts every run) */
@@ -862,11 +883,61 @@ struct WebView: UIViewRepresentable {
 
         /* AVAudioPlayer (neural mp3 playback) callbacks */
         func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+            if !audioQueue.isEmpty {
+                playNextQueuedAudio()
+                return
+            }
+            if !audioQueueEnded {
+                /* the next chunk may still be synthesising: wait briefly, then re-check */
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                    guard let self else { return }
+                    if !self.audioQueue.isEmpty || !self.audioQueueEnded {
+                        self.playNextQueuedAudio()
+                    } else {
+                        self.finishAudioQueue()
+                    }
+                }
+                return
+            }
+            finishAudioQueue()
+        }
+
+        /* play the next streamed chunk, or wait for one */
+        func playNextQueuedAudio() {
+            guard !audioQueue.isEmpty else {
+                if audioQueueEnded {
+                    finishAudioQueue()
+                    return
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                    guard let self else { return }
+                    if self.audioQueue.isEmpty {
+                        if self.audioQueueEnded { self.finishAudioQueue() } else { self.playNextQueuedAudio() }
+                    } else {
+                        self.playNextQueuedAudio()
+                    }
+                }
+                return
+            }
+            audioQueueActive = true
+            let data = audioQueue.removeFirst()
+            activateAudioSession(duck: audioQueueDuck)
+            audioPlayer = try? AVAudioPlayer(data: data)
+            audioPlayer?.delegate = self
+            audioPlayer?.play()
+            let duration = audioPlayer?.duration ?? 0
+            updateNowPlaying(title: audioQueueTitle, duration: duration)
+            refreshNowPlayingElapsed()
+            startNowPlayingTimer()
+            postJS("window.__phoneTtsState && window.__phoneTtsState('start')")
+        }
+
+        func finishAudioQueue() {
+            audioQueueActive = false
             stopNowPlayingTimer()
             refreshNowPlayingElapsed()
             deactivateAudioSession()
             postJS("window.__phoneTtsState && window.__phoneTtsState('end')")
-            /* keep the process awake between replies while locked */
             if keepAliveOn && isBackground { startKeepAliveIfNeeded() }
         }
 
