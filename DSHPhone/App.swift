@@ -1078,9 +1078,25 @@ struct WebView: UIViewRepresentable {
                     guard let self, error == nil, let data = data, !data.isEmpty else { return }
                     self.stopKeepAlive()  /* real audio replaces the silence */
                     self.activateAudioSession(duck: false)
-                    self.audioPlayer = try? AVAudioPlayer(data: data)
-                    self.audioPlayer?.delegate = self
-                    self.audioPlayer?.play()
+                    do {
+                        let player = try AVAudioPlayer(data: data)
+                        self.audioPlayer = player
+                        player.delegate = self
+                        player.prepareToPlay()
+                        /* Observed 2026-12-03: the audio downloaded and reached Now Playing but
+                           never started on its own — the session was still settling when play()
+                           was called, and the lock-screen play command started it later. Retry
+                           once after activation, and surface a failure instead of silence. */
+                        if !player.play() {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                                guard let self, let again = self.audioPlayer else { return }
+                                self.activateAudioSession(duck: false)
+                                if !again.play() { self.postNotice("audio did not start") }
+                            }
+                        }
+                    } catch {
+                        self.postNotice("audio error: " + error.localizedDescription)
+                    }
                     if let voiceId { self.sendVoiceAck(voiceId) }
                     let duration = self.audioPlayer?.duration ?? 0
                     self.updateNowPlaying(title: title, duration: duration)
