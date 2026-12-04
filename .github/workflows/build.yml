@@ -31,17 +31,19 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/DSHPhone.app Payload/
-          zip -r DSHPhone-unsigned.ipa Payload
+          # the filename is the only build identity visible when installing an IPA,
+          # so it must carry the build number (0.5.20 alone cannot distinguish builds)
+          zip -r "DSHPhone-0.5.20-build${{ github.run_number }}.ipa" Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: DSHPhone-unsigned.ipa
-          path: DSHPhone-unsigned.ipa
+          name: DSHPhone-0.5.20-build${{ github.run_number }}
+          path: DSHPhone-0.5.20-build${{ github.run_number }}.ipa
       - name: Publish release (direct install URL)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v0.5.20-build${{ github.run_number }}
           name: dsh-phone v0.5.20 (build ${{ github.run_number }})
-          files: DSHPhone-unsigned.ipa
+          files: DSHPhone-0.5.20-build${{ github.run_number }}.ipa
           draft: false
           prerelease: false
         env:
