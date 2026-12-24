@@ -1271,7 +1271,7 @@ struct WebView: UIViewRepresentable {
                     ],
                 ]
                 if let out = try? JSONSerialization.data(withJSONObject: payload),
-                   let json = String(out, encoding: .utf8) {
+                   let json = String(data: out, encoding: .utf8) {
                     self.postJS("window.__phonePhotoFile && window.__phonePhotoFile(\(json))")
                 }
             }
