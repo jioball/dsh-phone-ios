@@ -20,7 +20,7 @@ targets:
     info:
       path: DSHPhone/Info.plist
       properties:
-        CFBundleDisplayName: DSH phone
+        CFBundleDisplayName: Pillion
         CFBundleShortVersionString: "0.5.20"
         CFBundleVersion: "40"
         CFBundleURLTypes:

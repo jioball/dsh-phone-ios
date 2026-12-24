@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
 import PhotosUI
+import Photos
 import UniformTypeIdentifiers
 import AVFoundation
 import MediaPlayer
@@ -776,6 +777,10 @@ struct WebView: UIViewRepresentable {
                 let picker = PHPickerViewController(configuration: config)
                 picker.delegate = self
                 top.present(picker, animated: true)
+            case "recentPhotos":
+                loadRecentPhotos(limit: 10)
+            case "recentPhotoData":
+                if let id = body["id"] as? String, !id.isEmpty { loadPhotoData(assetId: id) }
             case "documents":
                 let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item])
                 picker.allowsMultipleSelection = true
@@ -1165,6 +1170,111 @@ struct WebView: UIViewRepresentable {
             guard let data = try? JSONSerialization.data(withJSONObject: ["kind": kind, "files": files]),
                   let json = String(data: data, encoding: .utf8) else { return }
             postJS("window.__phoneFiles && window.__phoneFiles(\(json))")
+        }
+
+        /* Recent Photos carousel: return just the 10 newest image thumbnails; the
+           full JPEG is fetched by localIdentifier only when the user selects one. */
+        func loadRecentPhotos(limit: Int) {
+            let finish: (PHAuthorizationStatus) -> Void = { [weak self] status in
+                guard let self else { return }
+                guard status == .authorized || status == .limited else {
+                    let payload: [String: Any] = ["ok": false, "items": [], "error": "Photos access needed"]
+                    if let data = try? JSONSerialization.data(withJSONObject: payload),
+                       let json = String(data: data, encoding: .utf8) {
+                        self.postJS("window.__phoneRecentPhotos && window.__phoneRecentPhotos(\(json))")
+                    }
+                    return
+                }
+                let options = PHFetchOptions()
+                options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+                options.fetchLimit = limit
+                let fetched = PHAsset.fetchAssets(with: .image, options: options)
+                var assets: [PHAsset] = []
+                fetched.enumerateObjects { asset, _, _ in assets.append(asset) }
+                DispatchQueue(label: "phone.recentPhotos").async {
+                    var items: [[String: Any]] = []
+                    for asset in assets {
+                        let opts = PHImageRequestOptions()
+                        opts.isSynchronous = true
+                        opts.deliveryMode = .highQualityFormat
+                        opts.resizeMode = .fast
+                        opts.isNetworkAccessAllowed = true
+                        var thumb: UIImage?
+                        PHImageManager.default().requestImage(
+                            for: asset,
+                            targetSize: CGSize(width: 360, height: 360),
+                            contentMode: .aspectFill,
+                            options: opts
+                        ) { image, _ in thumb = image }
+                        guard let image = thumb, let jpeg = image.jpegData(compressionQuality: 0.62) else { continue }
+                        items.append([
+                            "id": asset.localIdentifier,
+                            "name": "photo.jpg",
+                            "mediaType": "image/jpeg",
+                            "data": jpeg.base64EncodedString(),
+                        ])
+                    }
+                    let payload: [String: Any] = ["ok": true, "items": items]
+                    if let data = try? JSONSerialization.data(withJSONObject: payload),
+                       let json = String(data: data, encoding: .utf8) {
+                        self.postJS("window.__phoneRecentPhotos && window.__phoneRecentPhotos(\(json))")
+                    }
+                }
+            }
+            let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+            if status == .notDetermined {
+                PHPhotoLibrary.requestAuthorization(for: .readWrite) { newStatus in finish(newStatus) }
+            } else {
+                finish(status)
+            }
+        }
+
+        func loadPhotoData(assetId: String) {
+            let fetched = PHAsset.fetchAssets(withLocalIdentifiers: [assetId], options: nil)
+            guard let asset = fetched.firstObject else {
+                let payload: [String: Any] = ["ok": false, "id": assetId, "error": "Photo is no longer in the library"]
+                if let data = try? JSONSerialization.data(withJSONObject: payload),
+                   let json = String(data: data, encoding: .utf8) {
+                    postJS("window.__phonePhotoFile && window.__phonePhotoFile(\(json))")
+                }
+                return
+            }
+            let opts = PHImageRequestOptions()
+            opts.isSynchronous = false
+            opts.deliveryMode = .highQualityFormat
+            opts.resizeMode = .exact
+            opts.isNetworkAccessAllowed = true
+            PHImageManager.default().requestImageDataAndOrientation(for: asset, options: opts) { [weak self] data, _, _, _ in
+                guard let self else { return }
+                guard let data = data, let image = UIImage(data: data) else {
+                    let payload: [String: Any] = ["ok": false, "id": assetId, "error": "Could not load photo"]
+                    if let out = try? JSONSerialization.data(withJSONObject: payload),
+                       let json = String(data: out, encoding: .utf8) {
+                        self.postJS("window.__phonePhotoFile && window.__phonePhotoFile(\(json))")
+                    }
+                    return
+                }
+                let scale = min(1, MAX_IMAGE_SIDE / max(image.size.width, image.size.height))
+                let size = CGSize(width: max(1, image.size.width * scale),
+                                  height: max(1, image.size.height * scale))
+                let renderer = UIGraphicsImageRenderer(size: size)
+                let jpeg = renderer.jpegData(withCompressionQuality: JPEG_QUALITY) { _ in
+                    image.draw(in: CGRect(origin: .zero, size: size))
+                }
+                let payload: [String: Any] = [
+                    "ok": true,
+                    "id": assetId,
+                    "file": [
+                        "name": "photo.jpg",
+                        "mediaType": "image/jpeg",
+                        "data": jpeg.base64EncodedString(),
+                    ],
+                ]
+                if let out = try? JSONSerialization.data(withJSONObject: payload),
+                   let json = String(out, encoding: .utf8) {
+                    self.postJS("window.__phonePhotoFile && window.__phonePhotoFile(\(json))")
+                }
+            }
         }
 
         func postJS(_ call: String) {
