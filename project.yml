@@ -35,3 +35,5 @@ targets:
         NSPhotoLibraryUsageDescription: "Pick photos to send to your assistant."
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
+        UIStatusBarHidden: true
+        UIViewControllerBasedStatusBarAppearance: false
